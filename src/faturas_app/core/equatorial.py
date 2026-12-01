@@ -709,6 +709,26 @@ _FIN_NOME_QUEBRADO = re.compile(
     r'(\d{2}/\d{4})\.?[^\S\n]+(-?\d[\d.]*,\d{2})[^\S\n]*$', re.IGNORECASE | re.MULTILINE)
 
 
+# A 2ª forma do nome quebrado (fatura 2026100018598, TJGO, 10/2026): o fim da 1ª linha é só o consumo do histórico, e o
+# "dias + LIDA/MÉDIA" desse mesmo mês vem na 2ª linha, DEPOIS do valor do item:
+#     "JUROS DEV. FAT. A MAIOR - DEVOLUÇÃO DOBRO - 4292,72"
+#     "06/2026 -2,34 4292,72 30 MÉDIA"
+# Trava a mais: o número da 1ª linha tem de ser o mesmo consumo que reaparece na 2ª (é a mesma linha do histórico).
+_FIN_NOME_QUEBRADO_2 = re.compile(
+    r'^([A-ZÀ-Þ][^\n\d]*?)\s*-[^\S\n]+(\d[\d.]*,\d{2})[^\S\n]*\n'
+    r'(\d{2}/\d{4})\.?[^\S\n]+(-?\d[\d.]*,\d{2})[^\S\n]+(\d[\d.]*,\d{2})[^\S\n]+\d{1,3}[^\S\n]+'
+    r'(?:LIDA|M[ÉE]DIA|M[ÍI]NIMO|ESTIMADA|LEITURA)\b[^\n]*$', re.IGNORECASE | re.MULTILINE)
+
+
+def _nomes_quebrados(texto):
+    """(nome, consumo do histórico lido como valor, mês/ano, valor certo) das duas formas de nome quebrado."""
+    for m in _FIN_NOME_QUEBRADO.finditer(texto):
+        yield m.group(1), pf(m.group(2)), m.group(3), pf(m.group(4))
+    for m in _FIN_NOME_QUEBRADO_2.finditer(texto):
+        if pf(m.group(2)) is not None and pf(m.group(2)) == pf(m.group(5)):
+            yield m.group(1), pf(m.group(2)), m.group(3), pf(m.group(4))
+
+
 def _nome_fin_fora(nome):
     nome = ' '.join(nome.split()).upper()
     m = re.match(r'(IR|CSLL|COFINS|PIS/PASEP)\b.*LEI 9430', nome)
@@ -741,16 +761,16 @@ def _completar_itens(itens, texto, total, id_fatura):
     #     "JUROS DEV. FAT. A MAIOR - CRÉDITO DE CONSUMO - 4563,00 29 LIDA"
     #     "06/2026 -2,34"
     # O 4563,00 é o consumo do histórico (não o valor do item); o valor (-2,34) vem na linha de baixo, depois do mês/ano que
-    # completa o nome. Só troca quando isso faz a soma fechar com o total.
-    for m in _FIN_NOME_QUEBRADO.finditer(texto):
-        nome = m.group(1).strip().rstrip('-').strip().upper()
-        consumo_hist, val = pf(m.group(2)), pf(m.group(4))
+    # completa o nome. Só troca quando isso faz a soma fechar com o total. A 2ª forma (_FIN_NOME_QUEBRADO_2) é a mesma coisa com
+    # o "dias + LIDA/MÉDIA" na linha de baixo.
+    for nome_bruto, consumo_hist, mes_ano, val in _nomes_quebrados(texto):
+        nome = nome_bruto.strip().rstrip('-').strip().upper()
         if consumo_hist is None or val is None:
             continue
         for it in itens:
             if str(it.get('item') or '') == nome and it.get('valor_r$') == consumo_hist and abs(falta + consumo_hist - val) <= 0.02:
                 certo = dict(it)
-                certo['item'], certo['valor_r$'] = f"{nome} - {m.group(3)}", val
+                certo['item'], certo['valor_r$'] = f"{nome} - {mes_ano}", val
                 return [certo if x is it else x for x in itens]
     # "CRÉDITO DE … / CONSUMO - 09/2022 102,08 29 MÉDIA": fim do nome do item anterior na linha do histórico; o número não é valor de item
     for it in itens:
