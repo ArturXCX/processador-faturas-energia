@@ -64,3 +64,25 @@ def test_injecao_com_marca_de_rodape_no_nome():
 def test_servico_com_quantidade_nao_usa_a_quantidade_como_valor():
     texto = "FORNECIMENTO\nCONSUMO kWh 10 1,000000 10,00 0,10 10,00 19% 1,90 0,8\nITENS FINANCEIROS\nTAXA VISTORIA UNID. CONSUMIDORA 1,00 27,020000 27,02\nTOTAL 37,02"
     assert ("TAXA VISTORIA UNID. CONSUMIDORA", 27.02) in [(i["item"], i["valor_r$"]) for i in E.extrair_itens_fatura(texto, "X")]
+
+
+def test_nome_quebrado_com_o_historico_na_linha_de_baixo():
+    # fatura 2026100018598 (TJGO, 10/2026): o fim da 1ª linha é o consumo de 06/2026 do histórico; o valor do item vem na 2ª linha,
+    # antes do mesmo consumo e de "30 MÉDIA" (chamado #44)
+    texto = ("IR LEI 9430(-) -1,13 MÊS/ANO CONSUMO FATURADO(kWh) DIAS FATURAMENTO\n"
+             "JUROS DEV. FAT. A MAIOR - DEVOLUÇÃO DOBRO - 4292,72\n"
+             "06/2026 -2,34 4292,72 30 MÉDIA\n"
+             "DEVOLUÇÃO DOBRO - 06/2026 -90,68\n")
+    itens = [_it("CONSUMO", 94.15), _it("IR LEI 9430(-)", -1.13, "ITENS FINANCEIROS"),
+             _it("JUROS DEV. FAT. A MAIOR - DEVOLUÇÃO DOBRO", 4292.72, "ITENS FINANCEIROS"),
+             _it("DEVOLUÇÃO DOBRO - 06/2026", -90.68, "ITENS FINANCEIROS")]
+    r = E._completar_itens(itens, texto, 0.0, "X")
+    assert ("JUROS DEV. FAT. A MAIOR - DEVOLUÇÃO DOBRO - 06/2026", -2.34) in [(i["item"], i["valor_r$"]) for i in r]
+    assert abs(sum(i["valor_r$"] for i in r)) < 0.01
+
+
+def test_nome_quebrado_na_linha_de_baixo_so_com_o_mesmo_consumo():
+    # o número da 1ª linha não reaparece como consumo na 2ª: não é a mesma linha do histórico, nada muda
+    texto = "JUROS DEV. FAT. A MAIOR - DEVOLUÇÃO DOBRO - 4292,72\n06/2026 -2,34 4100,00 30 MÉDIA\n"
+    itens = [_it("CONSUMO", 2.34), _it("JUROS DEV. FAT. A MAIOR - DEVOLUÇÃO DOBRO", 4292.72, "ITENS FINANCEIROS")]
+    assert E._completar_itens(itens, texto, 0.0, "X") == itens
